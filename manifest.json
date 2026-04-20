@@ -1,0 +1,10 @@
+{
+  "id": "follower-pane",
+  "name": "Follower Pane",
+  "version": "1.0.0",
+  "minAppVersion": "0.15.0",
+  "description": "Open links in a follower pane that stays updated as you navigate your anchor note.",
+  "author": "You",
+  "authorUrl": "",
+  "isDesktopOnly": false
+}
