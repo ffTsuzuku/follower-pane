@@ -1,4 +1,4 @@
-import { Plugin, WorkspaceLeaf, Menu, Editor, MarkdownView, TFile } from 'obsidian';
+import { Plugin, WorkspaceLeaf, Menu, Editor, MarkdownView, TFile, setIcon } from 'obsidian';
 
 interface FollowerRelationship {
   anchorLeaf: WorkspaceLeaf;
@@ -8,15 +8,16 @@ interface FollowerRelationship {
 
 export default class FollowerPanePlugin extends Plugin {
   private relationship: FollowerRelationship | null = null;
-  private lastRightClickedEl: HTMLElement | null = null;
+  private lastRightClickTarget: HTMLElement | null = null;
 
   async onload() {
     console.log('Follower Pane plugin loaded');
 
     // Track right-clicks so we know which element triggered the context menu
     this.registerDomEvent(document, 'contextmenu', (evt: MouseEvent) => {
-      this.lastRightClickedEl = evt.target as HTMLElement;
-    });
+      this.lastRightClickTarget = evt.target as HTMLElement;
+      this.tryHandleReadingModeContextMenu(evt);
+    }, true);
 
     // Hook into the editor context menu
     this.registerEvent(
@@ -31,33 +32,134 @@ export default class FollowerPanePlugin extends Plugin {
     this.injectStyles();
   }
 
-  // ─── Context Menu ────────────────────────────────────────────────────────────
+  // ─── Reading Mode Context Menu ────────────────────────────────────────────────
 
-  handleEditorMenu(menu: Menu, editor: Editor, view: MarkdownView) {
-    if (!this.lastRightClickedEl) return;
+  tryHandleReadingModeContextMenu(evt: MouseEvent) {
+    const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!activeView) return;
 
-    // Walk up the DOM to find the nearest internal link
-    const linkEl = this.lastRightClickedEl.closest('.internal-link') as HTMLElement | null;
+    if (activeView.getMode && activeView.getMode() !== 'preview') return;
+
+    const target = evt.target as HTMLElement;
+    const linkEl = this.findLinkElement(target);
     if (!linkEl) return;
 
-    const href = linkEl.getAttribute('href') || linkEl.dataset.href || '';
+    const href = this.getLinkHref(linkEl);
     if (!href) return;
+
+    evt.preventDefault();
+    evt.stopImmediatePropagation();
+
+    const anchorLeaf = activeView.leaf;
+    const sourcePath = activeView.file?.path ?? '';
+
+    const menu = new Menu();
+
+    menu.addItem((item) =>
+      item
+        .setTitle('Open link')
+        .setIcon('go-to-file')
+        .onClick(() => {
+          this.app.workspace.openLinkText(href, sourcePath, false);
+        })
+    );
+
+    menu.addItem((item) =>
+      item
+        .setTitle('Open in new tab')
+        .setIcon('file-plus')
+        .onClick(() => {
+          this.app.workspace.openLinkText(href, sourcePath, 'tab');
+        })
+    );
+
+    menu.addItem((item) =>
+      item
+        .setTitle('Open to the right')
+        .setIcon('separator-vertical')
+        .onClick(() => {
+          this.app.workspace.openLinkText(href, sourcePath, 'split');
+        })
+    );
 
     menu.addSeparator();
 
+    this.addFollowerMenuItems(menu, href, anchorLeaf);
+
+    menu.showAtMouseEvent(evt);
+  }
+
+  // ─── Editor Context Menu (Live Preview + Source Mode) ─────────────────────────
+
+  handleEditorMenu(menu: Menu, editor: Editor, info: MarkdownView | any) {
+    let href = '';
+
+    if (this.lastRightClickTarget) {
+      const linkEl = this.findLinkElement(this.lastRightClickTarget);
+      if (linkEl) {
+        href = this.getLinkHref(linkEl);
+      }
+    }
+
+    if (!href) {
+      try {
+        const cursor = editor.getCursor();
+        const line = editor.getLine(cursor.line);
+        href = this.extractWikiLinkAt(line, cursor.ch);
+      } catch (e) {
+        // Not all editors support getting cursor
+      }
+    }
+
+    if (!href) {
+      return;
+    }
+
+    const leaf = info instanceof MarkdownView ? info.leaf : this.app.workspace.activeLeaf;
+    if (!leaf) return;
+
+    menu.addSeparator();
+
+    this.addFollowerMenuItems(menu, href, leaf);
+  }
+
+  // ─── Shared Menu Items ────────────────────────────────────────────────────────
+
+  addFollowerMenuItems(menu: Menu, href: string, anchorLeaf: WorkspaceLeaf) {
     menu.addItem((item) => {
       item
         .setTitle('Open in Follower Pane | Side by side →')
         .setIcon('layout-columns')
-        .onClick(() => this.openFollower(href, view.leaf, 'vertical'));
+        .onClick(() => this.openFollower(href, anchorLeaf, 'vertical'));
     });
 
     menu.addItem((item) => {
       item
         .setTitle('Open in Follower Pane | Stacked ↓')
         .setIcon('layout-rows')
-        .onClick(() => this.openFollower(href, view.leaf, 'horizontal'));
+        .onClick(() => this.openFollower(href, anchorLeaf, 'horizontal'));
     });
+  }
+
+  // ─── Link Detection Helpers ───────────────────────────────────────────────────
+
+  findLinkElement(el: HTMLElement): HTMLElement | null {
+    return el.closest('.internal-link') || el.closest('[data-href]');
+  }
+
+  getLinkHref(el: HTMLElement): string {
+    return el.getAttribute('data-href') || el.getAttribute('href') || '';
+  }
+
+  extractWikiLinkAt(line: string, ch: number): string {
+    const regex = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g;
+    let match;
+    while ((match = regex.exec(line)) !== null) {
+      if (ch >= match.index && ch <= match.index + match[0].length) {
+        return match[1].trim();
+      }
+    }
+    return '';
   }
 
   // ─── Open Follower ────────────────────────────────────────────────────────────
@@ -67,59 +169,50 @@ export default class FollowerPanePlugin extends Plugin {
     anchorLeaf: WorkspaceLeaf,
     direction: 'vertical' | 'horizontal'
   ) {
-    // Tear down any previous relationship (without detaching the old follower)
     if (this.relationship) {
       this.endRelationship(false);
     }
 
-    // Split from the anchor leaf — false = place AFTER (right or bottom)
     const followerLeaf = this.app.workspace.createLeafBySplit(
       anchorLeaf,
       direction,
       false
     );
 
-    // Resolve link target to a file and open it
-    const anchorFile = (anchorLeaf.view as MarkdownView).file;
+    const anchorFile = (anchorLeaf.view as any)?.file;
     const sourcePath = anchorFile ? anchorFile.path : '';
     const file = this.app.metadataCache.getFirstLinkpathDest(target, sourcePath);
     if (file) {
       await followerLeaf.openFile(file);
     }
 
-    // Click handler: intercept internal-link clicks inside the anchor pane
     const anchorEl = anchorLeaf.view.containerEl;
     const clickHandler = async (evt: MouseEvent) => {
       const el = evt.target as HTMLElement;
-      const link = el.closest('.internal-link') as HTMLElement | null;
+      const link = this.findLinkElement(el);
       if (!link || !this.relationship) return;
 
       evt.preventDefault();
       evt.stopPropagation();
 
-      const href = link.getAttribute('href') || link.dataset.href || '';
+      const href = this.getLinkHref(link);
       if (!href) return;
 
-      const anchorFile = (this.relationship.anchorLeaf.view as MarkdownView).file;
+      const anchorFile = (this.relationship.anchorLeaf.view as any)?.file;
       const sp = anchorFile ? anchorFile.path : '';
       const dest = this.app.metadataCache.getFirstLinkpathDest(href, sp);
       if (dest) {
         await this.relationship.followerLeaf.openFile(dest);
-        // Keep focus on anchor pane
         this.app.workspace.setActiveLeaf(this.relationship.anchorLeaf, { focus: false });
       }
     };
 
     anchorEl.addEventListener('click', clickHandler, true);
 
-    // Monkey-patch openFile on the anchor leaf to detect manual navigation away
-    // (e.g. file explorer click, search result, quick switcher)
     const originalOpenFile = anchorLeaf.openFile.bind(anchorLeaf);
     (anchorLeaf as any).__followerOriginalOpenFile = originalOpenFile;
     (anchorLeaf as any).openFile = async (file: TFile, state?: unknown) => {
-      // Navigation away from anchor — end the relationship first
       this.endRelationship(false);
-      // Restore and then call through
       (anchorLeaf as any).openFile = originalOpenFile;
       delete (anchorLeaf as any).__followerOriginalOpenFile;
       return originalOpenFile(file, state);
@@ -143,7 +236,6 @@ export default class FollowerPanePlugin extends Plugin {
     });
 
     if (!followerExists) {
-      // Follower was closed — end relationship without trying to detach it
       this.endRelationship(false);
     }
   }
@@ -155,10 +247,8 @@ export default class FollowerPanePlugin extends Plugin {
 
     const { anchorLeaf, followerLeaf, anchorClickHandler } = this.relationship;
 
-    // Remove our click interceptor
     anchorLeaf.view.containerEl.removeEventListener('click', anchorClickHandler, true);
 
-    // Restore patched openFile if it's still ours
     if ((anchorLeaf as any).__followerOriginalOpenFile) {
       (anchorLeaf as any).openFile = (anchorLeaf as any).__followerOriginalOpenFile;
       delete (anchorLeaf as any).__followerOriginalOpenFile;
@@ -178,16 +268,15 @@ export default class FollowerPanePlugin extends Plugin {
   addFollowerIndicator(leaf: WorkspaceLeaf) {
     this.removeFollowerIndicator();
 
-    // tabHeaderEl is an internal but stable Obsidian property
-    const tabHeader = (leaf as any).tabHeaderEl as HTMLElement | undefined;
-    if (tabHeader) {
-      const dot = tabHeader.createEl('span', { cls: 'follower-pane-dot' });
-      dot.setAttribute('aria-label', 'Follower Pane');
-    }
+    const banner = document.createElement('div');
+    banner.classList.add('follower-pane-banner');
+    banner.setText('Follower Pane');
+    leaf.view.containerEl.appendChild(banner);
+
   }
 
   removeFollowerIndicator() {
-    document.querySelectorAll('.follower-pane-dot').forEach((el) => el.remove());
+    document.querySelectorAll('.follower-pane-banner').forEach((el) => el.remove());
   }
 
   // ─── Styles ──────────────────────────────────────────────────────────────────
@@ -199,17 +288,22 @@ export default class FollowerPanePlugin extends Plugin {
     const style = document.createElement('style');
     style.id = 'follower-pane-styles';
     style.textContent = `
-      .follower-pane-dot {
-        display: inline-block;
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background-color: #a78bfa;
-        margin-left: 5px;
-        vertical-align: middle;
-        flex-shrink: 0;
-        box-shadow: 0 0 4px #a78bfa88;
+      .follower-pane-banner {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        z-index: 100;
+        padding: 4px 10px;
+        border-radius: 12px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        background-color: var(--interactive-accent);
+        color: var(--text-on-accent);
+        pointer-events: none;
+        opacity: 0.85;
       }
+
     `;
     document.head.appendChild(style);
   }
