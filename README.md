@@ -4,6 +4,8 @@ An [Obsidian](https://obsidian.md) plugin that lets you explore linked notes wit
 
 Inspired by Vivaldi's Follower Tab feature.
 
+![Follower Pane Demo](assets/follower-pane-demo.gif)
+
 ---
 
 ## The Problem
