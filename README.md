@@ -25,7 +25,7 @@ Your anchor note becomes a home base. You can explore freely because you always 
 - **Right-click any internal link** to open it in a follower pane, split vertically (side by side) or horizontally (stacked)
 - **Automatic routing** — once a follower pane is open, all internal link clicks in your anchor note load there without any extra steps
 - **Self-contained follower** — links you click *inside* the follower pane load within the follower pane itself
-- **Purple dot indicator** on the follower pane's tab so you always know which pane is which
+- **"Follower Pane" banner indicator** on the follower pane so you always know which pane is which
 - **Graceful teardown** — the relationship ends cleanly when you close the follower pane or navigate away from the anchor note
 - Works in **Reading mode**, **Live Preview**, and **Source mode**
 
@@ -106,7 +106,7 @@ To test locally, copy `main.js` and `manifest.json` into your vault's `.obsidian
 Bug reports and pull requests are welcome. When reporting an issue, please include:
 - Your Obsidian version
 - Which editor mode you were using (Reading / Live Preview / Source)
-- Any `[FollowerPane]` log lines from the developer console (Ctrl+Shift+I / Cmd+Option+I)
+- Any "Follower Pane" log lines from the developer console (Ctrl+Shift+I / Cmd+Option+I)
 
 ---
 

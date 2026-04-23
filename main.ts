@@ -43,7 +43,7 @@ class FollowerUI {
     style.textContent = `
       .follower-pane-banner {
         position: absolute;
-        top: 16px;
+        top: 40px;
         left: 16px;
         z-index: 100;
         padding: 4px 10px;
